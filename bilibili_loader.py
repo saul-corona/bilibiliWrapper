@@ -2,12 +2,12 @@
 """
 bilibili_loader.py
 
-Script especializado para descargar videos de Bilibili (y otros sitios complejos).
-Utiliza el motor de yt-dlp para manejar:
-- Segregación DASH (Audio/Video separado).
-- Headers HTTP y Referers anti-hotlink.
-- Fusión automática mediante FFmpeg.
-- Extracción de cookies del navegador para alta calidad (1080p+).
+Specialized script for downloading Bilibili videos (and other complex sites).
+Uses the yt-dlp engine to handle:
+- DASH segregation (separate Audio/Video).
+- HTTP Headers and anti-hotlink Referers.
+- Automatic merging via FFmpeg.
+- Browser cookie extraction for high quality (1080p+).
 """
 
 import argparse
@@ -17,68 +17,140 @@ from pathlib import Path
 try:
     import yt_dlp
 except ImportError:
-    print("Error: La librería 'yt-dlp' no está instalada.")
-    print("Instálala ejecutando: pip install yt-dlp")
+    print("Error: The 'yt-dlp' library is not installed.")
+    print("Install it by running: pip install yt-dlp")
     sys.exit(1)
 
 def download_bilibili(url: str, output_dir: str, browser: str = None):
-    # Configuración del extractor
+    """
+    Downloads a Bilibili video using yt-dlp.
+    Raises exceptions on error to allow handling at a higher level.
+    """
+    # Extractor configuration
     ydl_opts = {
-        # Selecciona el mejor video y el mejor audio y los fusiona
+        # Select the best video and best audio and merge them
         'format': 'bestvideo+bestaudio/best',
         
-        # Formato de salida final
+        # Final output format
         'merge_output_format': 'mp4',
         
-        # Plantilla de nombre de archivo: /ruta/Titulo [ID].mp4
+        # File name template: /path/Title [ID].mp4
         'outtmpl': str(Path(output_dir) / '%(title)s [%(id)s].%(ext)s'),
         
-        # Headers necesarios para engañar a Bilibili
+        # Headers required to bypass Bilibili restrictions
         'http_headers': {
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
             'Referer': 'https://www.bilibili.com/',
         },
         
-        # Opciones de verbosidad
+        # Verbosity options
         'quiet': False,
         'no_warnings': True,
         
-        # Si falla el merge, no borrar los archivos originales
+        # If merge fails, don't delete original files
         'keepvideo': False, 
     }
 
-    # Si se especificó un navegador, usar sus cookies (Crucial para 1080p+) 
+    # If a browser was specified, use its cookies (Crucial for 1080p+) 
     if browser:
-        print(f"[*] Extrayendo cookies de {browser} para autenticación...")
+        print(f"[*] Extracting cookies from {browser} for authentication...")
         ydl_opts['cookiesfrombrowser'] = (browser, )
 
-    try:
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            print(f"[*] Procesando: {url}")
-            info = ydl.extract_info(url, download=True)
-            print(f"\n[✔] Descarga completada: {info.get('title', 'Video')}")
-            
-    except yt_dlp.utils.DownloadError as e:
-        print(f"\n[✘] Error de descarga: {e}")
-        sys.exit(1)
-    except Exception as e:
-        print(f"\n[✘] Error inesperado: {e}")
-        sys.exit(1)
+    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        print(f"[*] Processing: {url}")
+        info = ydl.extract_info(url, download=True)
+        print(f"\n[✔] Download completed: {info.get('title', 'Video')}")
 
 def main():
-    parser = argparse.ArgumentParser(description="Descargador de Bilibili (Wrapper de yt-dlp)")
-    parser.add_argument("url", help="URL del video de Bilibili (ej. https://www.bilibili.com/video/BV...)")
-    parser.add_argument("-o", "--output", default=".", help="Directorio de salida (default: actual)")
+    parser = argparse.ArgumentParser(
+        description="Bilibili Downloader (yt-dlp Wrapper)",
+        epilog="Examples:\n"
+               "  %(prog)s 'https://www.bilibili.com/video/BV...'\n"
+               "  %(prog)s 'URL1' 'URL2' 'URL3' --browser chrome\n"
+               "  %(prog)s -f urls.txt\n"
+               "  %(prog)s 'URL1' -f urls.txt --output ./downloads",
+        formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("urls", nargs="*", 
+                        help="Bilibili video URL(s) (e.g. https://www.bilibili.com/video/BV...)")
+    parser.add_argument("-f", "--file", 
+                        help="Text file with URLs (one per line, lines starting with # are ignored)")
+    parser.add_argument("-o", "--output", default=".", 
+                        help="Output directory (default: current)")
     parser.add_argument("--browser", 
                         choices=["chrome", "firefox", "edge", "safari", "brave"],
-                        help="Usar cookies del navegador para acceder a 1080p+ (requiere estar logueado en el navegador)")
+                        help="Use browser cookies to access 1080p+ (requires being logged in the browser)")
 
     args = parser.parse_args()
     
-    # Crear directorio si no existe
+    # Collect all URLs
+    urls_to_download = []
+    
+    # URLs from command line arguments
+    if args.urls:
+        urls_to_download.extend(args.urls)
+    
+    # URLs from file
+    if args.file:
+        try:
+            with open(args.file, 'r', encoding='utf-8') as f:
+                # Read lines, strip whitespace and comments
+                file_urls = [line.strip() for line in f 
+                           if line.strip() and not line.strip().startswith('#')]
+                urls_to_download.extend(file_urls)
+                print(f"[*] Loaded {len(file_urls)} URL(s) from '{args.file}'")
+        except FileNotFoundError:
+            print(f"[✘] Error: File '{args.file}' not found")
+            sys.exit(1)
+        except Exception as e:
+            print(f"[✘] Error reading file: {e}")
+            sys.exit(1)
+    
+    # Validate that there is at least one URL
+    if not urls_to_download:
+        print("[✘] Error: You must provide at least one URL (directly or via file)")
+        parser.print_help()
+        sys.exit(1)
+    
+    # Create directory if it doesn't exist
     Path(args.output).mkdir(parents=True, exist_ok=True)
     
-    download_bilibili(args.url, args.output, args.browser)
+    # Process each URL
+    total = len(urls_to_download)
+    successful = 0
+    failed = 0
+    
+    print(f"\n[*] Will process {total} video(s)\n")
+    
+    for i, url in enumerate(urls_to_download, 1):
+        print(f"\n{'='*60}")
+        print(f"[*] Downloading video {i}/{total}")
+        print(f"{'='*60}")
+        try:
+            download_bilibili(url, args.output, args.browser)
+            successful += 1
+        except yt_dlp.utils.DownloadError as e:
+            print(f"[✘] Download error for {url}: {e}")
+            failed += 1
+            if total > 1:
+                print("[*] Continuing with next video...")
+        except Exception as e:
+            print(f"[✘] Unexpected error for {url}: {e}")
+            failed += 1
+            if total > 1:
+                print("[*] Continuing with next video...")
+    
+    # Final summary
+    print(f"\n{'='*60}")
+    print(f"[✔] Process completed:")
+    print(f"    - Total: {total} video(s)")
+    print(f"    - Successful: {successful}")
+    print(f"    - Failed: {failed}")
+    print(f"{'='*60}")
+    
+    # Exit with error code if there were any failures
+    if failed > 0:
+        sys.exit(1)
 
 if __name__ == "__main__":
     main()
